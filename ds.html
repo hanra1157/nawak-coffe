@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Coffee POS Fix</title>
+    <style>
+        :root { --coffee: #6f4e37; --dark: #2c3e50; --success: #27ae60; --danger: #e74c3c; --bg: #f8f9fa; }
+        body { font-family: 'Segoe UI', sans-serif; margin: 0; background: var(--bg); color: var(--dark); padding-bottom: 100px; }
+
+        /* Header Pendapatan */
+        .header-stats { background: var(--dark); color: white; padding: 15px; display: flex; justify-content: space-around; position: sticky; top: 0; z-index: 1000; box-shadow: 0 2px 10px rgba(0,0,0,0.3); }
+        .stat-item small { font-size: 0.7em; opacity: 0.8; display: block; }
+        .stat-item span { font-weight: bold; font-size: 1.1em; color: var(--success); }
+
+        /* Grid Menu */
+        .menu-section { padding: 15px; }
+        .menu-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 10px; }
+        
+        .card { background: white; border-radius: 12px; padding: 12px; text-align: center; border: 1px solid #ddd; position: relative; cursor: pointer; transition: 0.2s; -webkit-tap-highlight-color: transparent; }
+        .card:active { background: #eee; transform: scale(0.95); }
+        
+        .btn-del-item { position: absolute; top: -5px; right: -5px; background: var(--danger); color: white; border: none; border-radius: 50%; width: 22px; height: 22px; font-size: 12px; cursor: pointer; z-index: 10; border: 2px solid white; }
+
+        /* Floating Cart (Mobile Friendly) */
+        .cart-overlay { position: fixed; bottom: 0; left: 0; right: 0; background: white; border-top: 2px solid var(--coffee); padding: 15px; box-shadow: 0 -2px 10px rgba(0,0,0,0.1); z-index: 999; }
+        .cart-info { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+
+        /* Table Style */
+        .report-section { padding: 15px; background: #fff; margin: 15px; border-radius: 10px; border: 1px solid #ddd; }
+        table { width: 100%; border-collapse: collapse; font-size: 0.9em; }
+        th, td { text-align: left; padding: 8px; border-bottom: 1px solid #eee; }
+
+        .btn { border: none; border-radius: 8px; padding: 12px; font-weight: bold; cursor: pointer; width: 100%; }
+        .btn-pay { background: var(--coffee); color: white; font-size: 1em; }
+        .btn-add { background: var(--success); color: white; margin-top: 10px; }
+        
+        input { width: 100%; padding: 10px; margin: 5px 0; border: 1px solid #ccc; border-radius: 5px; box-sizing: border-box; }
+
+        /* Desktop View Adjustments */
+        @media (min-width: 769px) {
+            .container { display: flex; }
+            .menu-section { flex: 2; }
+            .sidebar { flex: 1; padding: 15px; background: #fff; border-left: 1px solid #ddd; height: 100vh; position: sticky; top: 60px; }
+            .cart-overlay { position: static; box-shadow: none; border: 1px solid #ddd; border-radius: 10px; margin-top: 20px; }
+        }
+    </style>
+</head>
+<body>
+
+    <div class="header-stats">
+        <div class="stat-item">
+            <small>PENDAPATAN HARI INI</small>
+            <span id="rev-total">Rp 0</span>
+        </div>
+        <div class="stat-item">
+            <small>ITEM TERJUAL</small>
+            <span id="qty-total">0</span>
+        </div>
+    </div>
+
+    <div class="container">
+        <div class="menu-section">
+            <h3>☕ Pilih Menu</h3>
+            <div class="menu-grid" id="menu-list"></div>
+
+            <div class="report-section">
+                <h4>📊 Ringkasan Hari Ini</h4>
+                <table>
+                    <thead><tr><th>Nama</th><th>Qty</th><th>Subtotal</th></tr></thead>
+                    <tbody id="report-body"></tbody>
+                </table>
+            </div>
+
+            <div class="report-section" style="background: #f0f0f0;">
+                <h4>⚙️ Manajemen Menu</h4>
+                <input type="text" id="name-in" placeholder="Nama Menu Baru">
+                <input type="number" id="price-in" placeholder="Harga">
+                <button class="btn btn-add" onclick="addMenu()">Tambah Menu</button>
+            </div>
+        </div>
+
+        <div class="sidebar">
+            <div class="cart-overlay">
+                <div id="cart-details" style="max-height: 150px; overflow-y: auto; font-size: 0.8em; margin-bottom: 10px;">
+                    </div>
+                <div class="cart-info">
+                    <strong>Total: <span id="cart-total">Rp 0</span></strong>
+                    <button class="btn btn-pay" style="width: auto; padding: 10px 25px;" onclick="checkout()">BAYAR</button>
+                </div>
+                <button onclick="clearCart()" style="background:none; border:none; color:var(--danger); font-size:12px; cursor:pointer;">Kosongkan Keranjang</button>
+            </div>
+        </div>
+    </div>
+
+<script>
+    // Inisialisasi Data
+    let menus = JSON.parse(localStorage.getItem('pos_menus')) || [
+        {name: "Espresso", price: 15000},
+        {name: "Latte", price: 22000}
+    ];
+    let sales = JSON.parse(localStorage.getItem('pos_sales')) || [];
+    let cart = [];
+
+    // Fungsi Render Menu
+    function renderMenu() {
+        const container = document.getElementById('menu-list');
+        container.innerHTML = menus.map((m, i) => `
+            <div class="card" onclick="addToCart(${i})">
+                <button class="btn-del-item" onclick="deleteMenu(event, ${i})">×</button>
+                <strong>${m.name}</strong><br>
+                <small>Rp ${m.price.toLocaleString()}</small>
+            </div>
+        `).join('');
+    }
+
+    // Tambah Item ke Keranjang
+    function addToCart(index) {
+        cart.push(menus[index]);
+        updateCartUI();
+    }
+
+    // Hapus Menu dari Database
+    function deleteMenu(e, index) {
+        e.stopPropagation(); // Biar tidak memicu addToCart
+        if(confirm("Hapus menu ini?")) {
+            menus.splice(index, 1);
+            saveAndRender();
+        }
+    }
+
+    // Tambah Menu Baru
+    function addMenu() {
+        const name = document.getElementById('name-in').value;
+        const price = parseInt(document.getElementById('price-in').value);
+        if(name && price) {
+            menus.push({name, price});
+            document.getElementById('name-in').value = '';
+            document.getElementById('price-in').value = '';
+            saveAndRender();
+        } else {
+            alert("Isi nama dan harga!");
+        }
+    }
+
+    function saveAndRender() {
+        localStorage.setItem('pos_menus', JSON.stringify(menus));
+        renderMenu();
+    }
+
+    // Update Tampilan Keranjang
+    function updateCartUI() {
+        let total = 0;
+        const details = document.getElementById('cart-details');
+        details.innerHTML = cart.map(item => {
+            total += item.price;
+            return `<div>${item.name} - Rp ${item.price.toLocaleString()}</div>`;
+        }).join('');
+        document.getElementById('cart-total').innerText = `Rp ${total.toLocaleString()}`;
+    }
+
+    function clearCart() {
+        cart = [];
+        updateCartUI();
+    }
+
+    // Proses Bayar
+    function checkout() {
+        if(cart.length === 0) return alert("Pilih menu dulu!");
+        const today = new Date().toLocaleDateString();
+        
+        cart.forEach(item => {
+            sales.push({ date: today, name: item.name, price: item.price });
+        });
+
+        localStorage.setItem('pos_sales', JSON.stringify(sales));
+        alert("Pembayaran Berhasil!");
+        cart = [];
+        updateCartUI();
+        renderReport();
+    }
+
+    // Laporan Penjualan
+    function renderReport() {
+        const today = new Date().toLocaleDateString();
+        const todaySales = sales.filter(s => s.date === today);
+        
+        let revenue = 0;
+        const summary = {};
+
+        todaySales.forEach(s => {
+            revenue += s.price;
+            summary[s.name] = summary[s.name] ? { q: summary[s.name].q + 1, p: summary[s.name].p + s.price } : { q: 1, p: s.price };
+        });
+
+        document.getElementById('rev-total').innerText = `Rp ${revenue.toLocaleString()}`;
+        document.getElementById('qty-total').innerText = todaySales.length;
+
+        document.getElementById('report-body').innerHTML = Object.keys(summary).map(name => `
+            <tr>
+                <td>${name}</td>
+                <td>${summary[name].q}</td>
+                <td>Rp ${summary[name].p.toLocaleString()}</td>
+            </tr>
+        `).join('');
+    }
+
+    // Jalankan Awal
+    renderMenu();
+    renderReport();
+</script>
+</body>
+</html>
